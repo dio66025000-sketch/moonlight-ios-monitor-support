@@ -69,7 +69,6 @@ extern int ff_isom_write_av1c(AVIOContext *pb, const uint8_t *buf, int size,
 
     if (_externalVideoView != nil) {
         displayLayer.frame = videoView.bounds;
-        displayLayer.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable;
         displayLayer.videoGravity = AVLayerVideoGravityResizeAspect;
     }
 
@@ -142,6 +141,13 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit);
 {
     VIDEO_FRAME_HANDLE handle;
     PDECODE_UNIT du;
+    UIView *externalView = _externalVideoView;
+    if (externalView != nil && !CGRectEqualToRect(displayLayer.frame, externalView.bounds)) {
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        displayLayer.frame = externalView.bounds;
+        [CATransaction commit];
+    }
     CFTimeInterval now = sender.timestamp;
     double interval = sender.targetTimestamp - now;
     double refreshRate = interval > 0 ? 1.0 / interval : 0;
