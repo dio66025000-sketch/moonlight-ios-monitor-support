@@ -26,20 +26,17 @@
 #endif
 
 
-// ---- External Display Manager ----
+#if !TARGET_OS_TV
 @interface ExternalDisplayManager : NSObject
 + (instancetype)shared;
-- (void)startMonitoring;
+- (void)startMonitoringForView:(UIView *)phoneView;
 - (void)stopMonitoring;
-- (void)setRenderer:(id)renderer;
 @end
 
 @implementation ExternalDisplayManager {
     UIWindow *_externalWindow;
-    UIActivityIndicatorView *_spinner;
-    UILabel *_waitLabel;
-    AVSampleBufferDisplayLayer *_externalLayer;
-    id _renderer;
+    __weak UIView *_phoneView;
+    __weak VideoDecoderRenderer *_renderer;
 }
 
 + (instancetype)shared {
@@ -49,208 +46,85 @@
     return instance;
 }
 
-- (void)setRenderer:(id)renderer {
-    _renderer = renderer;
-    if (_externalLayer != nil) {
-        [_renderer setExternalDisplayLayer:_externalLayer];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            // Hide waiting UI
-            [self->_spinner stopAnimating];
-            self->_spinner.hidden = YES;
-            self->_waitLabel.hidden = YES;
-            
-            // Show black overlay on iPhone if setting enabled
-            BOOL turnOff = [[NSUserDefaults standardUserDefaults] 
-                            boolForKey:@"turnOffScreenOnMonitor"];
-            if (turnOff) {
-                // Find the stream view controller's view directly
-                UIViewController *streamVC = nil;
-                for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-                    if ([scene isKindOfClass:[UIWindowScene class]]) {
-                        UIWindowScene *ws = (UIWindowScene *)scene;
-                        for (UIWindow *w in ws.windows) {
-                            if ([w.rootViewController.presentedViewController isKindOfClass:[UINavigationController class]]) {
-                                UINavigationController *nav = (UINavigationController *)w.rootViewController.presentedViewController;
-                                streamVC = nav.visibleViewController;
-                            } else if ([w.rootViewController isKindOfClass:[UINavigationController class]]) {
-                                UINavigationController *nav = (UINavigationController *)w.rootViewController;
-                                streamVC = nav.visibleViewController;
-                            }
-                        }
-                    }
-                }
-                
-                // Add black overlay directly to stream VC view
-                UIView *targetView = streamVC ? streamVC.view : nil;
-                if (targetView && [targetView viewWithTag:8888] == nil) {
-                    UIView *blackout = [[UIView alloc] initWithFrame:targetView.bounds];
-                    blackout.backgroundColor = [UIColor blackColor];
-                    blackout.tag = 8888;
-                    blackout.userInteractionEnabled = NO;
-                    blackout.autoresizingMask = 
-                        UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-                    
-                    // Add "Touchpad Mode" label
-                    UILabel *label = [[UILabel alloc] init];
-                    label.text = @"Touchpad Mode";
-                    label.textColor = [UIColor colorWithWhite:1.0 alpha:0.3];
-                    label.font = [UIFont systemFontOfSize:16 weight:UIFontWeightLight];
-                    label.translatesAutoresizingMaskIntoConstraints = NO;
-                    [blackout addSubview:label];
-                    
-                    UILabel *sublabel = [[UILabel alloc] init];
-                    sublabel.text = @"Stream active on monitor";
-                    sublabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.15];
-                    sublabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightLight];
-                    sublabel.translatesAutoresizingMaskIntoConstraints = NO;
-                    [blackout addSubview:sublabel];
-                    
-                    [NSLayoutConstraint activateConstraints:@[
-                        [label.centerXAnchor constraintEqualToAnchor:blackout.centerXAnchor],
-                        [label.centerYAnchor constraintEqualToAnchor:blackout.centerYAnchor],
-                        [sublabel.centerXAnchor constraintEqualToAnchor:blackout.centerXAnchor],
-                        [sublabel.topAnchor constraintEqualToAnchor:label.bottomAnchor constant:8],
-                    ]];
-                    
-                    [targetView addSubview:blackout];
-                }
-            }
-        });
+- (void)startMonitoringForView:(UIView *)phoneView {
+    _phoneView = phoneView;
+    NSNotificationCenter *notifications = [NSNotificationCenter defaultCenter];
+    [notifications addObserver:self selector:@selector(rendererReady:)
+                          name:@"MoonlightRendererReady" object:nil];
+    [notifications addObserver:self selector:@selector(screenDidConnect:)
+                          name:UIScreenDidConnectNotification object:nil];
+    [notifications addObserver:self selector:@selector(screenDidDisconnect:)
+                          name:UIScreenDidDisconnectNotification object:nil];
+
+    for (UIScreen *screen in UIScreen.screens) {
+        if (screen != UIScreen.mainScreen) {
+            [self connectScreen:screen];
+            break;
+        }
     }
 }
 
-- (void)startMonitoring {
-    
-    // Listen for renderer ready notification
-    [[NSNotificationCenter defaultCenter] addObserver:self
-        selector:@selector(rendererReady:)
-        name:@"MoonlightRendererReady" object:nil];
-
-    if (UIScreen.screens.count > 1) {
-        [self handleScreenConnected:UIScreen.screens[1]];
-    }
-    [[NSNotificationCenter defaultCenter] addObserver:self
-        selector:@selector(screenDidConnect:)
-        name:UIScreenDidConnectNotification object:nil];
-    [[NSNotificationCenter defaultCenter] addObserver:self
-        selector:@selector(screenDidDisconnect:)
-        name:UIScreenDidDisconnectNotification object:nil];
+- (void)disconnectScreen {
+    [_renderer setExternalVideoView:nil];
+    [[_phoneView viewWithTag:8888] removeFromSuperview];
+    _externalWindow.hidden = YES;
+    _externalWindow = nil;
 }
 
 - (void)stopMonitoring {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
-    if (_renderer != nil) {
-        [_renderer setExternalDisplayLayer:nil];
-    }
-    dispatch_async(dispatch_get_main_queue(), ^{
-        // Remove black overlay
-        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-            if ([scene isKindOfClass:[UIWindowScene class]]) {
-                UIWindowScene *ws = (UIWindowScene *)scene;
-                for (UIWindow *w in ws.windows) {
-                    [[w viewWithTag:8888] removeFromSuperview];
-                }
-            }
-        }
-        self->_externalWindow.hidden = YES;
-        self->_externalWindow = nil;
-        self->_externalLayer = nil;
-    });
+    [self disconnectScreen];
+    _renderer = nil;
+    _phoneView = nil;
 }
 
 - (void)screenDidConnect:(NSNotification *)note {
-    UIScreen *screen = note.object;
-    if ([screen isKindOfClass:[UIScreen class]]) {
-        [self handleScreenConnected:screen];
-    }
+    [self connectScreen:note.object];
 }
 
 - (void)screenDidDisconnect:(NSNotification *)note {
-    if (_renderer != nil) {
-        [_renderer setExternalDisplayLayer:nil];
+    if (note.object == _externalWindow.screen) {
+        [self disconnectScreen];
     }
-    dispatch_async(dispatch_get_main_queue(), ^{
-        self->_externalWindow.hidden = YES;
-        self->_externalWindow = nil;
-        self->_externalLayer = nil;
-    });
 }
 
-- (void)handleScreenConnected:(UIScreen *)screen {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        // Create fullscreen window on external display
-        UIWindow *window = [[UIWindow alloc] initWithFrame:screen.bounds];
-        window.screen = screen;
-        window.backgroundColor = [UIColor blackColor];
-        
-        UIViewController *vc = [UIViewController new];
-        vc.view.backgroundColor = [UIColor blackColor];
-        window.rootViewController = vc;
-        
-        // Create AVSampleBufferDisplayLayer filling the entire screen
-AVSampleBufferDisplayLayer *layer = [[AVSampleBufferDisplayLayer alloc] init];
+- (void)connectScreen:(UIScreen *)screen {
+    if (_externalWindow != nil || screen == UIScreen.mainScreen) {
+        return;
+    }
 
-// Fill entire screen
-layer.frame = CGRectMake(0, 0, screen.bounds.size.width, screen.bounds.size.height);
+    UIWindow *window = [[UIWindow alloc] initWithFrame:screen.bounds];
+    window.screen = screen;
+    window.rootViewController = [UIViewController new];
+    UIView *videoView = window.rootViewController.view;
+    videoView.backgroundColor = UIColor.blackColor;
 
-// Match screen's native pixel density - fixes pixelation
-layer.contentsScale = screen.scale;
+    UILabel *waitingLabel = [UILabel new];
+    waitingLabel.text = @"Waiting for stream…";
+    waitingLabel.textColor = UIColor.whiteColor;
+    waitingLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    [videoView addSubview:waitingLabel];
+    [NSLayoutConstraint activateConstraints:@[
+        [waitingLabel.centerXAnchor constraintEqualToAnchor:videoView.centerXAnchor],
+        [waitingLabel.centerYAnchor constraintEqualToAnchor:videoView.centerYAnchor],
+    ]];
 
-// Resize to fill completely - no black bars
-layer.videoGravity = AVLayerVideoGravityResizeAspectFill;
-layer.backgroundColor = [UIColor blackColor].CGColor;
-
-// Disable any rasterization that causes edge artifacts
-layer.shouldRasterize = NO;
-layer.drawsAsynchronously = YES;
-layer.hidden = YES;
-
-[vc.view.layer addSublayer:layer];
-self->_externalLayer = layer;
-
-// Make sure view controller view fills screen too
-vc.view.frame = CGRectMake(0, 0, screen.bounds.size.width, screen.bounds.size.height);
-        
-        // Waiting UI
-        self->_spinner = [[UIActivityIndicatorView alloc]
-            initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleWhiteLarge];
-        self->_spinner.translatesAutoresizingMaskIntoConstraints = NO;
-        [self->_spinner startAnimating];
-        
-        self->_waitLabel = [[UILabel alloc] init];
-        self->_waitLabel.text = @"Waiting for stream...";
-        self->_waitLabel.textColor = [UIColor whiteColor];
-        self->_waitLabel.font = [UIFont systemFontOfSize:24 weight:UIFontWeightLight];
-        self->_waitLabel.translatesAutoresizingMaskIntoConstraints = NO;
-        
-        [vc.view addSubview:self->_spinner];
-        [vc.view addSubview:self->_waitLabel];
-        
-        [NSLayoutConstraint activateConstraints:@[
-            [self->_spinner.centerXAnchor constraintEqualToAnchor:vc.view.centerXAnchor],
-            [self->_spinner.centerYAnchor constraintEqualToAnchor:vc.view.centerYAnchor constant:-20],
-            [self->_waitLabel.centerXAnchor constraintEqualToAnchor:vc.view.centerXAnchor],
-            [self->_waitLabel.topAnchor constraintEqualToAnchor:self->_spinner.bottomAnchor constant:16],
-        ]];
-        
-        window.hidden = NO;
-        self->_externalWindow = window;
-        
-        // Attach renderer if already streaming
-        if (self->_renderer != nil) {
-            [self->_renderer setExternalDisplayLayer:layer];
-        }
-    });
+    _externalWindow = window;
+    window.hidden = NO;
+    [videoView layoutIfNeeded];
+    CGSize mode = screen.currentMode.size;
+    Log(LOG_I, @"External display mode %.0fx%.0f, maximum %ld Hz",
+        mode.width, mode.height, (long)screen.maximumFramesPerSecond);
+    [_renderer setExternalVideoView:videoView];
 }
 
 - (void)rendererReady:(NSNotification *)note {
-    id renderer = note.object;
-    [self setRenderer:renderer];
+    _renderer = note.object;
+    [_renderer setExternalVideoView:_externalWindow.rootViewController.view];
 }
 
 @end
-// ---- End External Display Manager ----
-
+#endif
 
 @interface AVDisplayCriteria()
 @property(readonly) int videoDynamicRange;
@@ -342,8 +216,9 @@ vc.view.frame = CGRectMake(0, 0, screen.bounds.size.width, screen.bounds.size.he
     _streamView = [[StreamView alloc] initWithFrame:self.view.frame];
     [_streamView setupStreamView:_controllerSupport interactionDelegate:self config:self.streamConfig];
     
-    // Start external display monitoring AFTER streamView is created
-    [[ExternalDisplayManager shared] startMonitoring];
+#if !TARGET_OS_TV
+    [[ExternalDisplayManager shared] startMonitoringForView:self.view];
+#endif
     
 #if TARGET_OS_TV
     if (!_menuTapGestureRecognizer || !_menuDoubleTapGestureRecognizer || !_playPauseTapGestureRecognizer) {
@@ -994,8 +869,9 @@ vc.view.frame = CGRectMake(0, 0, screen.bounds.size.width, screen.bounds.size.he
 
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
-    [[self.view viewWithTag:8888] removeFromSuperview];
+#if !TARGET_OS_TV
     [[ExternalDisplayManager shared] stopMonitoring];
+#endif
 }
 
 @end
