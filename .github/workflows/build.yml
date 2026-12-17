@@ -7,7 +7,7 @@ on:
 
 jobs:
   build:
-    runs-on: macos-15-intel
+    runs-on: macos-26-intel
 
     steps:
       - name: Checkout code
@@ -15,9 +15,9 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Select Xcode 26.3
+      - name: Select the runner Xcode
         run: |
-          sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
+          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
           xcodebuild -version
 
       - name: Download upstream dependencies
