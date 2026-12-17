@@ -266,20 +266,18 @@ void ArDecodeAndPlaySample(char* sampleData, int sampleLength)
     
     // Don't queue if there's already more than 30 ms of audio data waiting
     // in Moonlight's audio queue.
-// Reduce audio buffer to 10ms for lower latency
-if (LiGetPendingAudioDuration() > 10) {
-    return;
-}
+    if (LiGetPendingAudioDuration() > 30) {
+        return;
+    }
     
     decodeLen = opus_multistream_decode(opusDecoder, (unsigned char *)sampleData, sampleLength,
                                         (short*)audioBuffer, audioConfig.samplesPerFrame, 0);
     if (decodeLen > 0) {
         // Provide backpressure on the queue to ensure too many frames don't build up
         // in SDL's audio queue.
-// Reduce SDL audio queue depth for lower latency
-while (SDL_GetQueuedAudioSize(audioDevice) / audioFrameSize > 4) {
-    SDL_Delay(1);
-}
+        while (SDL_GetQueuedAudioSize(audioDevice) / audioFrameSize > 10) {
+            SDL_Delay(1);
+        }
         
         if (SDL_QueueAudio(audioDevice,
                            audioBuffer,
@@ -447,14 +445,13 @@ else {
     int riKeyId = htonl(config.riKeyId);
     memcpy(_streamConfig.remoteInputAesIv, &riKeyId, sizeof(riKeyId));
 
-LiInitializeVideoCallbacks(&_drCallbacks);
-_drCallbacks.setup = DrDecoderSetup;
-_drCallbacks.start = DrStart;
-_drCallbacks.stop = DrStop;
-_drCallbacks.capabilities = CAPABILITY_PULL_RENDERER |
-                            CAPABILITY_REFERENCE_FRAME_INVALIDATION_HEVC |
-                            CAPABILITY_REFERENCE_FRAME_INVALIDATION_AV1 |
-                            CAPABILITY_SLOW_OPUS_DECODER;
+    LiInitializeVideoCallbacks(&_drCallbacks);
+    _drCallbacks.setup = DrDecoderSetup;
+    _drCallbacks.start = DrStart;
+    _drCallbacks.stop = DrStop;
+    _drCallbacks.capabilities = CAPABILITY_PULL_RENDERER |
+                                CAPABILITY_REFERENCE_FRAME_INVALIDATION_HEVC |
+                                CAPABILITY_REFERENCE_FRAME_INVALIDATION_AV1;
 
     LiInitializeAudioCallbacks(&_arCallbacks);
     _arCallbacks.init = ArInit;
