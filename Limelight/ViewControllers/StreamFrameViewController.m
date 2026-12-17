@@ -100,7 +100,7 @@
     videoView.backgroundColor = UIColor.blackColor;
 
     UILabel *waitingLabel = [UILabel new];
-    waitingLabel.text = @"Waiting for stream…";
+    waitingLabel.text = @"正在等待串流…";
     waitingLabel.textColor = UIColor.whiteColor;
     waitingLabel.translatesAutoresizingMaskIntoConstraints = NO;
     [videoView addSubview:waitingLabel];
@@ -193,7 +193,7 @@
     
     _stageLabel = [[UILabel alloc] init];
     [_stageLabel setUserInteractionEnabled:NO];
-    [_stageLabel setText:[NSString stringWithFormat:@"Starting %@...", self.streamConfig.appName]];
+    [_stageLabel setText:[NSString stringWithFormat:@"正在启动 %@…", self.streamConfig.appName]];
     [_stageLabel sizeToFit];
     _stageLabel.textAlignment = NSTextAlignmentCenter;
     _stageLabel.textColor = [UIColor whiteColor];
@@ -253,7 +253,7 @@
 #if TARGET_OS_TV
     [_tipLabel setText:@"Tip: Tap the Play/Pause button on the Apple TV Remote to disconnect from your PC"];
 #else
-    [_tipLabel setText:@"Tip: Swipe from the left edge to disconnect from your PC"];
+    [_tipLabel setText:@"提示：从左边缘向右滑动可断开串流"];
 #endif
     
     [_tipLabel sizeToFit];
@@ -520,14 +520,14 @@
                     UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
                 
                 UILabel *label = [[UILabel alloc] init];
-                label.text = @"Touchpad Mode";
+                label.text = @"触控板模式";
                 label.textColor = [UIColor colorWithWhite:1.0 alpha:0.3];
                 label.font = [UIFont systemFontOfSize:16 weight:UIFontWeightLight];
                 label.translatesAutoresizingMaskIntoConstraints = NO;
                 [blackout addSubview:label];
                 
                 UILabel *sublabel = [[UILabel alloc] init];
-                sublabel.text = @"Stream active on monitor";
+                sublabel.text = @"正在外接显示器上串流";
                 sublabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.15];
                 sublabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightLight];
                 sublabel.translatesAutoresizingMaskIntoConstraints = NO;
@@ -570,7 +570,7 @@
         NSString* message;
         
         if (portTestResults != ML_TEST_RESULT_INCONCLUSIVE && portTestResults != 0) {
-            title = @"Connection Error";
+            title = @"连接错误";
             message = @"Your device's network connection is blocking Moonlight. Streaming may not work while connected to this network.";
         }
         else {
@@ -580,7 +580,7 @@
                     return;
                     
                 case ML_ERROR_NO_VIDEO_TRAFFIC:
-                    title = @"Connection Error";
+                    title = @"连接错误";
                     message = @"No video received from host.";
                     if (portFlags != 0) {
                         char failingPorts[256];
@@ -590,18 +590,18 @@
                     break;
                     
                 case ML_ERROR_NO_VIDEO_FRAME:
-                    title = @"Connection Error";
+                    title = @"连接错误";
                     message = @"Your network connection isn't performing well. Reduce your video bitrate setting or try a faster connection.";
                     break;
                     
                 case ML_ERROR_UNEXPECTED_EARLY_TERMINATION:
                 case ML_ERROR_PROTECTED_CONTENT:
-                    title = @"Connection Error";
+                    title = @"连接错误";
                     message = @"Something went wrong on your host PC when starting the stream.\n\nMake sure you don't have any DRM-protected content open on your host PC. You can also try restarting your host PC.\n\nIf the issue persists, try reinstalling your GPU drivers and GeForce Experience.";
                     break;
                     
                 case ML_ERROR_FRAME_CONVERSION:
-                    title = @"Connection Error";
+                    title = @"连接错误";
                     message = @"The host PC reported a fatal video encoding error.\n\nTry disabling HDR mode, changing the streaming resolution, or changing your host PC's display resolution.";
                     break;
                     
@@ -618,7 +618,7 @@
                     }
                     
                     title = @"Connection Terminated";
-                    message = [NSString stringWithFormat: @"The connection was terminated\n\nError code: %@", errorString];
+                    message = [NSString stringWithFormat: @"串流连接已断开。\n\n错误代码：%@", errorString];
                     break;
                 }
             }
@@ -628,7 +628,7 @@
                                                                               message:message
                                                                        preferredStyle:UIAlertControllerStyleAlert];
         [Utils addHelpOptionToDialog:conTermAlert];
-        [conTermAlert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
+        [conTermAlert addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
             [self returnToMainFrame];
         }]];
         [self presentViewController:conTermAlert animated:YES completion:nil];
@@ -640,7 +640,7 @@
 - (void) stageStarting:(const char*)stageName {
     Log(LOG_I, @"Starting %s", stageName);
     dispatch_async(dispatch_get_main_queue(), ^{
-        NSString* lowerCase = [NSString stringWithFormat:@"%s in progress...", stageName];
+        NSString* lowerCase = [NSString stringWithFormat:@"正在进行：%s…", stageName];
         NSString* titleCase = [[[lowerCase substringToIndex:1] uppercaseString] stringByAppendingString:[lowerCase substringFromIndex:1]];
         [self->_stageLabel setText:titleCase];
         [self->_stageLabel sizeToFit];
@@ -660,7 +660,7 @@
         // Allow the display to go to sleep now
         [UIApplication sharedApplication].idleTimerDisabled = NO;
         
-        NSString* message = [NSString stringWithFormat:@"%s failed with error %d", stageName, errorCode];
+        NSString* message = [NSString stringWithFormat:@"%s 失败，错误代码 %d", stageName, errorCode];
         if (portTestFlags != 0) {
             char failingPorts[256];
             LiStringifyPortFlags(portTestFlags, "\n", failingPorts, sizeof(failingPorts));
@@ -670,11 +670,11 @@
             message = [message stringByAppendingString:@"\n\nYour device's network connection is blocking Moonlight. Streaming may not work while connected to this network."];
         }
         
-        UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"Connection Failed"
+        UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"连接失败"
                                                                        message:message
                                                                 preferredStyle:UIAlertControllerStyleAlert];
         [Utils addHelpOptionToDialog:alert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
+        [alert addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
             [self returnToMainFrame];
         }]];
         [self presentViewController:alert animated:YES completion:nil];
@@ -690,11 +690,11 @@
         // Allow the display to go to sleep now
         [UIApplication sharedApplication].idleTimerDisabled = NO;
         
-        UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"Connection Error"
+        UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"连接错误"
                                                                        message:message
                                                                 preferredStyle:UIAlertControllerStyleAlert];
         [Utils addHelpOptionToDialog:alert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
+        [alert addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
             [self returnToMainFrame];
         }]];
         [self presentViewController:alert animated:YES completion:nil];

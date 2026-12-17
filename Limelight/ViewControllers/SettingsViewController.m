@@ -20,7 +20,7 @@
 
 @dynamic overrideUserInterfaceStyle;
 
-static NSString* bitrateFormat = @"Bitrate: %.1f Mbps";
+static NSString* bitrateFormat = @"码率：%.1f Mbps";
 static const int bitrateTable[] = {
     500,
     1000,
@@ -264,12 +264,12 @@ BOOL isCustomResolution(CGSize res) {
     [self.bitrateSlider addTarget:self action:@selector(bitrateSliderMoved) forControlEvents:UIControlEventValueChanged];
 
     // Reverse Scroll Toggle
-    self.reverseScrollSelector = [[UISegmentedControl alloc] initWithItems:@[@"Off", @"On"]];
+    self.reverseScrollSelector = [[UISegmentedControl alloc] initWithItems:@[@"关闭", @"On"]];
     [self.reverseScrollSelector setSelectedSegmentIndex:currentSettings.reverseScrollDirection ? 1 : 0];
     self.reverseScrollSelector.translatesAutoresizingMaskIntoConstraints = NO;
 
     UILabel *reverseScrollLabel = [[UILabel alloc] init];
-    reverseScrollLabel.text = @"Reverse Scroll Direction";
+    reverseScrollLabel.text = @"反转滚动方向";
     reverseScrollLabel.textColor = [UIColor labelColor];
     reverseScrollLabel.font = [UIFont systemFontOfSize:14];
     reverseScrollLabel.translatesAutoresizingMaskIntoConstraints = NO;
@@ -286,12 +286,12 @@ BOOL isCustomResolution(CGSize res) {
 
     // Turn Off Screen Toggle
     TemporarySettings *s = currentSettings;
-    self.turnOffScreenSelector = [[UISegmentedControl alloc] initWithItems:@[@"Off", @"On"]];
+    self.turnOffScreenSelector = [[UISegmentedControl alloc] initWithItems:@[@"关闭", @"On"]];
     [self.turnOffScreenSelector setSelectedSegmentIndex:s.turnOffScreenOnMonitor ? 1 : 0];
     self.turnOffScreenSelector.translatesAutoresizingMaskIntoConstraints = NO;
 
     UILabel *turnOffScreenLabel = [[UILabel alloc] init];
-    turnOffScreenLabel.text = @"Turn Off Screen on Monitor";
+    turnOffScreenLabel.text = @"外接显示器时遮黑手机屏幕";
     turnOffScreenLabel.textColor = [UIColor labelColor];
     turnOffScreenLabel.font = [UIFont systemFontOfSize:14];
     turnOffScreenLabel.translatesAutoresizingMaskIntoConstraints = NO;
@@ -307,12 +307,12 @@ BOOL isCustomResolution(CGSize res) {
     ]];
 
     // Disable Mouse Smoothing Toggle
-    self.disableSmoothingSelector = [[UISegmentedControl alloc] initWithItems:@[@"Off", @"On"]];
+    self.disableSmoothingSelector = [[UISegmentedControl alloc] initWithItems:@[@"关闭", @"On"]];
     [self.disableSmoothingSelector setSelectedSegmentIndex:s.disableMouseSmoothing ? 1 : 0];
     self.disableSmoothingSelector.translatesAutoresizingMaskIntoConstraints = NO;
 
     UILabel *disableSmoothingLabel = [[UILabel alloc] init];
-    disableSmoothingLabel.text = @"Disable Mouse Smoothing";
+    disableSmoothingLabel.text = @"关闭鼠标平滑";
     disableSmoothingLabel.textColor = [UIColor labelColor];
     disableSmoothingLabel.font = [UIFont systemFontOfSize:14];
     disableSmoothingLabel.translatesAutoresizingMaskIntoConstraints = NO;
@@ -411,10 +411,10 @@ BOOL isCustomResolution(CGSize res) {
 }
 
 - (void) promptCustomResolutionDialog {
-    UIAlertController *alertController = [UIAlertController alertControllerWithTitle:@"Enter Custom Resolution" message:nil preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *alertController = [UIAlertController alertControllerWithTitle:@"输入自定义分辨率" message:nil preferredStyle:UIAlertControllerStyleAlert];
 
     [alertController addTextFieldWithConfigurationHandler:^(UITextField *textField) {
-        textField.placeholder = @"Video Width";
+        textField.placeholder = @"视频宽度";
         textField.clearButtonMode = UITextFieldViewModeAlways;
         textField.borderStyle = UITextBorderStyleRoundedRect;
         textField.keyboardType = UIKeyboardTypeNumberPad;
@@ -428,7 +428,7 @@ BOOL isCustomResolution(CGSize res) {
     }];
 
     [alertController addTextFieldWithConfigurationHandler:^(UITextField *textField) {
-        textField.placeholder = @"Video Height";
+        textField.placeholder = @"视频高度";
         textField.clearButtonMode = UITextFieldViewModeAlways;
         textField.borderStyle = UITextBorderStyleRoundedRect;
         textField.keyboardType = UIKeyboardTypeNumberPad;
@@ -441,7 +441,7 @@ BOOL isCustomResolution(CGSize res) {
         }
     }];
 
-    [alertController addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+    [alertController addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         NSArray * textfields = alertController.textFields;
         UITextField *widthField = textfields[0];
         UITextField *heightField = textfields[1];
@@ -476,12 +476,12 @@ BOOL isCustomResolution(CGSize res) {
         [self updateResolutionDisplayViewText];
         self->_lastSelectedResolutionIndex = [self.resolutionSelector selectedSegmentIndex];
         
-        UIAlertController *alertController = [UIAlertController alertControllerWithTitle:@"Custom Resolution Selected" message: @"Custom resolutions are not officially supported by GeForce Experience, so it will not set your host display resolution. You will need to set it manually while in game.\n\nResolutions that are not supported by your client or host PC may cause streaming errors." preferredStyle:UIAlertControllerStyleAlert];
-        [alertController addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+        UIAlertController *alertController = [UIAlertController alertControllerWithTitle:@"已选用自定义分辨率" message: @"Custom resolutions are not officially supported by GeForce Experience, so it will not set your host display resolution. You will need to set it manually while in game.\n\nResolutions that are not supported by your client or host PC may cause streaming errors." preferredStyle:UIAlertControllerStyleAlert];
+        [alertController addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleDefault handler:nil]];
         [self presentViewController:alertController animated:YES completion:nil];
     }]];
 
-    [alertController addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
+    [alertController addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
         // Restore the previous selection
         [self.resolutionSelector setSelectedSegmentIndex:self->_lastSelectedResolutionIndex];
     }]];
@@ -508,7 +508,7 @@ BOOL isCustomResolution(CGSize res) {
         [subview removeFromSuperview];
     }
     UILabel *label1 = [[UILabel alloc] init];
-    label1.text = @"Set PC/Game resolution: ";
+    label1.text = @"电脑或游戏的分辨率：";
     label1.font = [UIFont systemFontOfSize:fontSize];
     [label1 sizeToFit];
     label1.frame = CGRectMake(padding, (viewFrameHeight - label1.frame.size.height) / 2, label1.frame.size.width, label1.frame.size.height);
