@@ -28,6 +28,11 @@ extern int ff_isom_write_av1c(AVIOContext *pb, const uint8_t *buf, int size,
     float _streamAspectRatio;
     
     AVSampleBufferDisplayLayer* displayLayer;
+    __weak UIView* _externalVideoView;
+    CFTimeInterval _queueBlockedSince;
+    CFTimeInterval _lastVideoReport;
+    unsigned int _submittedFrames;
+    unsigned int _enqueuedFrames;
     int videoFormat;
     int frameRate;
     
@@ -40,9 +45,12 @@ extern int ff_isom_write_av1c(AVIOContext *pb, const uint8_t *buf, int size,
     BOOL framePacing;
 }
 
+
+
 - (void)reinitializeDisplayLayer
 {
-    CALayer *oldLayer = displayLayer;
+    AVSampleBufferDisplayLayer *oldLayer = displayLayer;
+    UIView *videoView = _externalVideoView ?: _view;
     
     displayLayer = [[AVSampleBufferDisplayLayer alloc] init];
     displayLayer.backgroundColor = [UIColor blackColor].CGColor;
@@ -62,17 +70,24 @@ extern int ff_isom_write_av1c(AVIOContext *pb, const uint8_t *buf, int size,
     displayLayer.bounds = CGRectMake(0, 0, videoSize.width, videoSize.height);
     displayLayer.videoGravity = AVLayerVideoGravityResize;
 
+    if (_externalVideoView != nil) {
+        displayLayer.frame = videoView.bounds;
+        displayLayer.videoGravity = AVLayerVideoGravityResizeAspect;
+    }
+
     // Hide the layer until we get an IDR frame. This ensures we
     // can see the loading progress label as the stream is starting.
     displayLayer.hidden = YES;
     
-    if (oldLayer != nil) {
-        // Switch out the old display layer with the new one
-        [_view.layer replaceSublayer:oldLayer with:displayLayer];
+    [oldLayer flushAndRemoveImage];
+    if (oldLayer != nil && oldLayer.superlayer == videoView.layer) {
+        [videoView.layer replaceSublayer:oldLayer with:displayLayer];
     }
     else {
-        [_view.layer addSublayer:displayLayer];
+        [oldLayer removeFromSuperlayer];
+        [videoView.layer addSublayer:displayLayer];
     }
+    _queueBlockedSince = 0;
     
     if (formatDesc != nil) {
         CFRelease(formatDesc);
@@ -93,6 +108,10 @@ extern int ff_isom_write_av1c(AVIOContext *pb, const uint8_t *buf, int size,
     
     [self reinitializeDisplayLayer];
     
+    // Notify external display manager that renderer is ready
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightRendererReady"
+                                                        object:self];
+
     return self;
 }
 
@@ -100,6 +119,8 @@ extern int ff_isom_write_av1c(AVIOContext *pb, const uint8_t *buf, int size,
 {
     self->videoFormat = videoFormat;
     self->frameRate = frameRate;
+    Log(LOG_I, @"Negotiated video %dx%d at %d fps, format 0x%x",
+        videoWidth, videoHeight, frameRate, (unsigned int)videoFormat);
 }
 
 - (void)start
@@ -111,7 +132,9 @@ extern int ff_isom_write_av1c(AVIOContext *pb, const uint8_t *buf, int size,
     else {
         _displayLink.preferredFramesPerSecond = self->frameRate;
     }
+    // Add to tracking mode too for lower latency during scrolling/interaction
     [_displayLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSDefaultRunLoopMode];
+    [_displayLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:UITrackingRunLoopMode];
 }
 
 // TODO: Refactor this
@@ -121,24 +144,53 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit);
 {
     VIDEO_FRAME_HANDLE handle;
     PDECODE_UNIT du;
-    
-    while (LiPollNextVideoFrame(&handle, &du)) {
+    UIView *externalView = _externalVideoView;
+    if (externalView != nil && !CGRectEqualToRect(displayLayer.frame, externalView.bounds)) {
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        displayLayer.frame = externalView.bounds;
+        [CATransaction commit];
+    }
+    CFTimeInterval now = sender.timestamp;
+    double interval = sender.targetTimestamp - now;
+    double refreshRate = interval > 0 ? 1.0 / interval : 0;
+    if (_lastVideoReport == 0) {
+        _lastVideoReport = now;
+    } else if (now - _lastVideoReport >= 5.0) {
+        Log(LOG_I, @"Video %@: polled=%u enqueued=%u over %.1fs pending=%d layer=%ld ready=%d display link=%.1f Hz",
+            _externalVideoView != nil ? @"external" : @"device",
+            _submittedFrames, _enqueuedFrames, now - _lastVideoReport, LiGetPendingVideoFrames(),
+            (long)displayLayer.status, displayLayer.readyForMoreMediaData, refreshRate);
+        _lastVideoReport = now;
+        _submittedFrames = 0;
+        _enqueuedFrames = 0;
+    }
+    // Polling and sample submission run on the main thread. Yield if a burst
+    // uses the time available for this display-link tick.
+    CFTimeInterval deadline = CACurrentMediaTime() + (interval > 0 ? interval / 2 : 0.008);
+    for (;;) {
+        if (_externalVideoView != nil && LiGetPendingVideoFrames() > 0 &&
+            displayLayer.status != AVQueuedSampleBufferRenderingStatusFailed &&
+            !displayLayer.readyForMoreMediaData) {
+            if (_queueBlockedSince == 0) {
+                _queueBlockedSince = now;
+            } else if (now - _queueBlockedSince >= 0.5) {
+                Log(LOG_W, @"External video queue stalled, rebuilding display layer and requesting IDR");
+                [self reinitializeDisplayLayer];
+                LiRequestIdrFrame();
+            }
+            break;
+        }
+        _queueBlockedSince = 0;
+        if (!LiPollNextVideoFrame(&handle, &du)) {
+            break;
+        }
+        _submittedFrames++;
         LiCompleteVideoFrame(handle, DrSubmitDecodeUnit(du));
         
-        if (framePacing) {
-            // Calculate the actual display refresh rate
-            double displayRefreshRate = 1 / (_displayLink.targetTimestamp - _displayLink.timestamp);
-            
-            // Only pace frames if the display refresh rate is >= 90% of our stream frame rate.
-            // Battery saver, accessibility settings, or device thermals can cause the actual
-            // refresh rate of the display to drop below the physical maximum.
-            if (displayRefreshRate >= frameRate * 0.9f) {
-                // Keep one pending frame to smooth out gaps due to
-                // network jitter at the cost of 1 frame of latency
-                if (LiGetPendingVideoFrames() == 1) {
-                    break;
-                }
-            }
+        if ((framePacing && refreshRate >= frameRate * 0.9f && LiGetPendingVideoFrames() == 1) ||
+            (_externalVideoView != nil && CACurrentMediaTime() >= deadline)) {
+            break;
         }
     }
 }
@@ -520,7 +572,8 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit);
     
     // Check for previous decoder errors before doing anything
     if (displayLayer.status == AVQueuedSampleBufferRenderingStatusFailed) {
-        Log(LOG_E, @"Display layer rendering failed: %@", displayLayer.error);
+        Log(LOG_E, @"%@ display layer rendering failed: %@",
+            _externalVideoView != nil ? @"External" : @"Device", displayLayer.error);
         
         // Recreate the display layer. We are already on the main thread,
         // so this is safe to do right here.
@@ -577,6 +630,8 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit);
         status = CMBlockBufferAppendBufferReference(frameBlockBuffer, dataBlockBuffer, 0, length, 0);
         if (status != noErr) {
             Log(LOG_E, @"CMBlockBufferAppendBufferReference failed: %d", (int)status);
+            CFRelease(dataBlockBuffer);
+            CFRelease(frameBlockBuffer);
             return DR_NEED_IDR;
         }
     }
@@ -597,8 +652,8 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit);
         return DR_NEED_IDR;
     }
 
-    // Enqueue the next frame
-    [self->displayLayer enqueueSampleBuffer:sampleBuffer];
+    [displayLayer enqueueSampleBuffer:sampleBuffer];
+    _enqueuedFrames++;
     
     if (du->frameType == FRAME_TYPE_IDR) {
         // Ensure the layer is visible now
@@ -683,5 +738,16 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit);
         LiRequestIdrFrame();
     }
 }
+
+- (void)setExternalVideoView:(UIView*)view {
+    NSAssert([NSThread isMainThread], @"Video output must change on the main thread");
+    if (_externalVideoView != view) {
+        _externalVideoView = view;
+        [self reinitializeDisplayLayer];
+        // With no format description, the next non-IDR frame requests an IDR
+        // through LiCompleteVideoFrame, including after a live display switch.
+    }
+}
+
 
 @end

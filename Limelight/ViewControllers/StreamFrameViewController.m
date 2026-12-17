@@ -6,6 +6,8 @@
 //  Copyright (c) 2015 Moonlight Stream. All rights reserved.
 //
 
+#import <AVFoundation/AVFoundation.h>
+#import "VideoDecoderRenderer.h"
 #import "StreamFrameViewController.h"
 #import "MainFrameViewController.h"
 #import "VideoDecoderRenderer.h"
@@ -22,6 +24,102 @@
 #import <AVFoundation/AVDisplayCriteria.h>
 #import <AVKit/AVDisplayManager.h>
 #import <AVKit/UIWindow.h>
+#endif
+
+#if !TARGET_OS_TV
+@interface ExternalDisplayManager : NSObject
++ (instancetype)shared;
+- (void)startMonitoring;
+- (void)stopMonitoring;
+@end
+
+@implementation ExternalDisplayManager {
+    UIWindow *_externalWindow;
+    __weak VideoDecoderRenderer *_renderer;
+}
+
++ (instancetype)shared {
+    static ExternalDisplayManager *instance;
+    static dispatch_once_t token;
+    dispatch_once(&token, ^{ instance = [ExternalDisplayManager new]; });
+    return instance;
+}
+
+- (void)startMonitoring {
+    NSNotificationCenter *notifications = [NSNotificationCenter defaultCenter];
+    [notifications addObserver:self selector:@selector(rendererReady:)
+                          name:@"MoonlightRendererReady" object:nil];
+    [notifications addObserver:self selector:@selector(screenDidConnect:)
+                          name:UIScreenDidConnectNotification object:nil];
+    [notifications addObserver:self selector:@selector(screenDidDisconnect:)
+                          name:UIScreenDidDisconnectNotification object:nil];
+
+    for (UIScreen *screen in UIScreen.screens) {
+        if (screen != UIScreen.mainScreen) {
+            [self connectScreen:screen];
+            break;
+        }
+    }
+}
+
+- (void)disconnectScreen {
+    [_renderer setExternalVideoView:nil];
+    _externalWindow.hidden = YES;
+    _externalWindow = nil;
+}
+
+- (void)stopMonitoring {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [self disconnectScreen];
+    _renderer = nil;
+}
+
+- (void)screenDidConnect:(NSNotification *)note {
+    [self connectScreen:note.object];
+}
+
+- (void)screenDidDisconnect:(NSNotification *)note {
+    if (note.object == _externalWindow.screen) {
+        [self disconnectScreen];
+    }
+}
+
+- (void)connectScreen:(UIScreen *)screen {
+    if (_externalWindow != nil || screen == UIScreen.mainScreen) {
+        return;
+    }
+
+    UIWindow *window = [[UIWindow alloc] initWithFrame:screen.bounds];
+    window.screen = screen;
+    window.rootViewController = [UIViewController new];
+    UIView *videoView = window.rootViewController.view;
+    videoView.backgroundColor = UIColor.blackColor;
+
+    UILabel *waitingLabel = [UILabel new];
+    waitingLabel.text = @"正在等待串流…";
+    waitingLabel.textColor = UIColor.whiteColor;
+    waitingLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    [videoView addSubview:waitingLabel];
+    [NSLayoutConstraint activateConstraints:@[
+        [waitingLabel.centerXAnchor constraintEqualToAnchor:videoView.centerXAnchor],
+        [waitingLabel.centerYAnchor constraintEqualToAnchor:videoView.centerYAnchor],
+    ]];
+
+    _externalWindow = window;
+    window.hidden = NO;
+    [videoView layoutIfNeeded];
+    CGSize mode = screen.currentMode.size;
+    Log(LOG_I, @"External display mode %.0fx%.0f, maximum %ld Hz",
+        mode.width, mode.height, (long)screen.maximumFramesPerSecond);
+    [_renderer setExternalVideoView:videoView];
+}
+
+- (void)rendererReady:(NSNotification *)note {
+    _renderer = note.object;
+    [_renderer setExternalVideoView:_externalWindow.rootViewController.view];
+}
+
+@end
 #endif
 
 @interface AVDisplayCriteria()
@@ -87,7 +185,7 @@
     
     _stageLabel = [[UILabel alloc] init];
     [_stageLabel setUserInteractionEnabled:NO];
-    [_stageLabel setText:[NSString stringWithFormat:@"Starting %@...", self.streamConfig.appName]];
+    [_stageLabel setText:[NSString stringWithFormat:@"正在启动 %@…", self.streamConfig.appName]];
     [_stageLabel sizeToFit];
     _stageLabel.textAlignment = NSTextAlignmentCenter;
     _stageLabel.textColor = [UIColor whiteColor];
@@ -109,6 +207,9 @@
     
     _streamView = [[StreamView alloc] initWithFrame:self.view.frame];
     [_streamView setupStreamView:_controllerSupport interactionDelegate:self config:self.streamConfig];
+#if !TARGET_OS_TV
+    [[ExternalDisplayManager shared] startMonitoring];
+#endif
     
 #if TARGET_OS_TV
     if (!_menuTapGestureRecognizer || !_menuDoubleTapGestureRecognizer || !_playPauseTapGestureRecognizer) {
@@ -143,7 +244,7 @@
 #if TARGET_OS_TV
     [_tipLabel setText:@"Tip: Tap the Play/Pause button on the Apple TV Remote to disconnect from your PC"];
 #else
-    [_tipLabel setText:@"Tip: Swipe from the left edge to disconnect from your PC"];
+    [_tipLabel setText:@"提示：从左边缘向右滑动可断开串流"];
 #endif
     
     [_tipLabel sizeToFit];
@@ -403,7 +504,7 @@
         NSString* message;
         
         if (portTestResults != ML_TEST_RESULT_INCONCLUSIVE && portTestResults != 0) {
-            title = @"Connection Error";
+            title = @"连接错误";
             message = @"Your device's network connection is blocking Moonlight. Streaming may not work while connected to this network.";
         }
         else {
@@ -413,7 +514,7 @@
                     return;
                     
                 case ML_ERROR_NO_VIDEO_TRAFFIC:
-                    title = @"Connection Error";
+                    title = @"连接错误";
                     message = @"No video received from host.";
                     if (portFlags != 0) {
                         char failingPorts[256];
@@ -423,18 +524,18 @@
                     break;
                     
                 case ML_ERROR_NO_VIDEO_FRAME:
-                    title = @"Connection Error";
+                    title = @"连接错误";
                     message = @"Your network connection isn't performing well. Reduce your video bitrate setting or try a faster connection.";
                     break;
                     
                 case ML_ERROR_UNEXPECTED_EARLY_TERMINATION:
                 case ML_ERROR_PROTECTED_CONTENT:
-                    title = @"Connection Error";
+                    title = @"连接错误";
                     message = @"Something went wrong on your host PC when starting the stream.\n\nMake sure you don't have any DRM-protected content open on your host PC. You can also try restarting your host PC.\n\nIf the issue persists, try reinstalling your GPU drivers and GeForce Experience.";
                     break;
                     
                 case ML_ERROR_FRAME_CONVERSION:
-                    title = @"Connection Error";
+                    title = @"连接错误";
                     message = @"The host PC reported a fatal video encoding error.\n\nTry disabling HDR mode, changing the streaming resolution, or changing your host PC's display resolution.";
                     break;
                     
@@ -451,7 +552,7 @@
                     }
                     
                     title = @"Connection Terminated";
-                    message = [NSString stringWithFormat: @"The connection was terminated\n\nError code: %@", errorString];
+                    message = [NSString stringWithFormat: @"串流连接已断开。\n\n错误代码：%@", errorString];
                     break;
                 }
             }
@@ -461,7 +562,7 @@
                                                                               message:message
                                                                        preferredStyle:UIAlertControllerStyleAlert];
         [Utils addHelpOptionToDialog:conTermAlert];
-        [conTermAlert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
+        [conTermAlert addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
             [self returnToMainFrame];
         }]];
         [self presentViewController:conTermAlert animated:YES completion:nil];
@@ -473,7 +574,7 @@
 - (void) stageStarting:(const char*)stageName {
     Log(LOG_I, @"Starting %s", stageName);
     dispatch_async(dispatch_get_main_queue(), ^{
-        NSString* lowerCase = [NSString stringWithFormat:@"%s in progress...", stageName];
+        NSString* lowerCase = [NSString stringWithFormat:@"正在进行：%s…", stageName];
         NSString* titleCase = [[[lowerCase substringToIndex:1] uppercaseString] stringByAppendingString:[lowerCase substringFromIndex:1]];
         [self->_stageLabel setText:titleCase];
         [self->_stageLabel sizeToFit];
@@ -493,7 +594,7 @@
         // Allow the display to go to sleep now
         [UIApplication sharedApplication].idleTimerDisabled = NO;
         
-        NSString* message = [NSString stringWithFormat:@"%s failed with error %d", stageName, errorCode];
+        NSString* message = [NSString stringWithFormat:@"%s 失败，错误代码 %d", stageName, errorCode];
         if (portTestFlags != 0) {
             char failingPorts[256];
             LiStringifyPortFlags(portTestFlags, "\n", failingPorts, sizeof(failingPorts));
@@ -503,11 +604,11 @@
             message = [message stringByAppendingString:@"\n\nYour device's network connection is blocking Moonlight. Streaming may not work while connected to this network."];
         }
         
-        UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"Connection Failed"
+        UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"连接失败"
                                                                        message:message
                                                                 preferredStyle:UIAlertControllerStyleAlert];
         [Utils addHelpOptionToDialog:alert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
+        [alert addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
             [self returnToMainFrame];
         }]];
         [self presentViewController:alert animated:YES completion:nil];
@@ -523,11 +624,11 @@
         // Allow the display to go to sleep now
         [UIApplication sharedApplication].idleTimerDisabled = NO;
         
-        UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"Connection Error"
+        UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"连接错误"
                                                                        message:message
                                                                 preferredStyle:UIAlertControllerStyleAlert];
         [Utils addHelpOptionToDialog:alert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
+        [alert addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
             [self returnToMainFrame];
         }]];
         [self presentViewController:alert animated:YES completion:nil];
@@ -708,6 +809,13 @@
     // GCMouse is horribly broken on iOS 14.0 for certain mice. Only lock
     // the cursor if there is a GCMouse present.
     return [GCMouse mice].count > 0;
+}
+#endif
+
+#if !TARGET_OS_TV
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    [[ExternalDisplayManager shared] stopMonitoring];
 }
 #endif
 
